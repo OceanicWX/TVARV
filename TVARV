@@ -1,1 +1,932 @@
 h
+local Players = game:GetService("Players")
+local Workspace = game:GetService("Workspace")
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+local CoreGui = game:GetService("CoreGui")
+
+local ASSET_ID = 88194759024600
+local SPAWN_DISTANCE = 35
+local SPRING_SOUND_ID = "rbxassetid://102281391535378"
+local SPIKE_SOUND_ID = "rbxassetid://96519774980751"
+
+local player = Players.LocalPlayer
+local character = player.Character or player.CharacterAdded:Wait()
+local rootPart = character:WaitForChild("HumanoidRootPart")
+local backpack = player:WaitForChild("Backpack")
+
+local existing = Workspace:FindFirstChild("SpawnedModel_" .. ASSET_ID)
+if existing then
+	existing:Destroy()
+end
+
+local oldGui = CoreGui:FindFirstChild("AirbagTunerGui") or (player:FindFirstChild("PlayerGui") and player.PlayerGui:FindFirstChild("AirbagTunerGui"))
+if oldGui then
+	oldGui:Destroy()
+end
+
+local toolNamesToClear = { "Airbag Control", "Front Spikes", "Middle Spikes", "Rear Spikes", "Light Control" }
+for _, tName in ipairs(toolNamesToClear) do
+	if backpack:FindFirstChild(tName) then backpack[tName]:Destroy() end
+	if character:FindFirstChild(tName) then character[tName]:Destroy() end
+end
+
+local success, objects = pcall(function()
+	return game:GetObjects("rbxassetid://" .. tostring(ASSET_ID))
+end)
+
+if not success or type(objects) ~= "table" or #objects == 0 then
+	warn("[Spawner] Failed to load asset " .. tostring(ASSET_ID) .. ": " .. tostring(objects))
+	return
+end
+
+local container = Instance.new("Model")
+container.Name = "SpawnedModel_" .. ASSET_ID
+
+for _, obj in ipairs(objects) do
+	for _, desc in ipairs(obj:GetDescendants()) do
+		if desc:IsA("Sound") then
+			desc.Playing = false
+			desc.Looped = false
+			desc:Stop()
+		end
+	end
+	if obj:IsA("Sound") then
+		obj.Playing = false
+		obj.Looped = false
+		obj:Stop()
+	end
+	if obj:IsA("Folder") or obj:IsA("Model") then
+		for _, child in ipairs(obj:GetChildren()) do
+			child.Parent = container
+		end
+		obj:Destroy()
+	else
+		obj.Parent = container
+	end
+end
+
+local allParts = {}
+local primaryCandidate = nil
+
+for _, desc in ipairs(container:GetDescendants()) do
+	if desc:IsA("BasePart") then
+		desc.Anchored = true
+		desc.CanCollide = true
+		if desc.Name == "DriveSeat" or desc:IsA("VehicleSeat") then
+			primaryCandidate = desc
+		elseif not primaryCandidate and desc.Name:lower():find("root") then
+			primaryCandidate = desc
+		end
+		table.insert(allParts, desc)
+	end
+end
+
+if #allParts == 0 then
+	warn("[Spawner] Asset " .. tostring(ASSET_ID) .. " loaded, but contains no BaseParts.")
+	container.Parent = Workspace
+	return
+end
+
+if not primaryCandidate then
+	primaryCandidate = allParts[1]
+end
+
+container.PrimaryPart = primaryCandidate
+
+local seatPart = container:FindFirstChildWhichIsA("VehicleSeat", true) or container:FindFirstChildWhichIsA("Seat", true)
+if seatPart then
+	local currentPivot = container:GetPivot()
+	local seatCFrame = seatPart.CFrame
+	local flatSeatLook = Vector3.new(seatCFrame.LookVector.X, 0, seatCFrame.LookVector.Z)
+	if flatSeatLook.Magnitude < 0.001 then
+		flatSeatLook = Vector3.new(0, 0, -1)
+	else
+		flatSeatLook = flatSeatLook.Unit
+	end
+	local uprightSeatCFrame = CFrame.lookAt(seatCFrame.Position, seatCFrame.Position + flatSeatLook, Vector3.new(0, 1, 0))
+	local seatOffset = uprightSeatCFrame:ToObjectSpace(currentPivot)
+	container:PivotTo(CFrame.new(currentPivot.Position) * seatOffset)
+else
+	container:PivotTo(CFrame.new(container:GetPivot().Position))
+end
+
+local lookVector = rootPart.CFrame.LookVector
+local flatLook = Vector3.new(lookVector.X, 0, lookVector.Z)
+if flatLook.Magnitude < 0.001 then
+	flatLook = Vector3.new(0, 0, -1)
+else
+	flatLook = flatLook.Unit
+end
+
+local spawnPos = rootPart.Position + (flatLook * SPAWN_DISTANCE)
+
+local rayParams = RaycastParams.new()
+rayParams.FilterDescendantsInstances = { character, container }
+rayParams.FilterType = Enum.RaycastFilterType.Exclude
+
+local playerFloorRay = Workspace:Raycast(rootPart.Position, Vector3.new(0, -25, 0), rayParams)
+local surfaceY = playerFloorRay and playerFloorRay.Position.Y or (rootPart.Position.Y - 3)
+
+local forwardSurfaceRay = Workspace:Raycast(Vector3.new(spawnPos.X, surfaceY + 5, spawnPos.Z), Vector3.new(0, -15, 0), rayParams)
+if forwardSurfaceRay and math.abs(forwardSurfaceRay.Position.Y - surfaceY) <= 4 then
+	surfaceY = forwardSurfaceRay.Position.Y
+end
+
+container.Parent = Workspace
+
+local targetCFrame = CFrame.lookAt(
+	Vector3.new(spawnPos.X, surfaceY, spawnPos.Z),
+	Vector3.new(spawnPos.X + flatLook.X, surfaceY, spawnPos.Z + flatLook.Z),
+	Vector3.new(0, 1, 0)
+)
+container:PivotTo(targetCFrame)
+
+local wheelParts = {}
+local wheelsContainer = container:FindFirstChild("Wheels", true)
+if wheelsContainer then
+	for _, desc in ipairs(wheelsContainer:GetDescendants()) do
+		if desc:IsA("BasePart") then
+			table.insert(wheelParts, desc)
+		end
+	end
+end
+
+if #wheelParts == 0 then
+	for _, part in ipairs(allParts) do
+		local lowerName = part.Name:lower()
+		local parentName = part.Parent and part.Parent.Name:lower() or ""
+		if lowerName:find("wheel") or lowerName:find("tire") or parentName:find("wheel") then
+			table.insert(wheelParts, part)
+		end
+	end
+end
+
+local targetParts = (#wheelParts > 0) and wheelParts or allParts
+
+local absoluteLowestY = math.huge
+for _, part in ipairs(targetParts) do
+	local cf = part.CFrame
+	local halfSize = part.Size * 0.5
+	local extentY = math.abs(cf.XVector.Y) * halfSize.X + math.abs(cf.YVector.Y) * halfSize.Y + math.abs(cf.ZVector.Y) * halfSize.Z
+	local partBottomY = cf.Position.Y - extentY
+	if partBottomY < absoluteLowestY then
+		absoluteLowestY = partBottomY
+	end
+end
+
+if absoluteLowestY < math.huge then
+	local verticalShift = surfaceY - absoluteLowestY
+	container:PivotTo(container:GetPivot() + Vector3.new(0, verticalShift, 0))
+end
+
+local wheelLookup = {}
+for _, w in ipairs(wheelParts) do
+	wheelLookup[w] = true
+end
+
+local spikeInstancesByName = {
+	["Spike Front"] = {},
+	["Spike Middle"] = {},
+	["Spike Rear"] = {}
+}
+local spikePartLookup = {}
+
+for _, desc in ipairs(container:GetDescendants()) do
+	if spikeInstancesByName[desc.Name] then
+		table.insert(spikeInstancesByName[desc.Name], desc)
+		if desc:IsA("BasePart") then
+			spikePartLookup[desc] = true
+		end
+		for _, sub in ipairs(desc:GetDescendants()) do
+			if sub:IsA("BasePart") then
+				spikePartLookup[sub] = true
+			end
+		end
+	end
+end
+
+local airbagParts = {}
+local airbagContainer = container:FindFirstChild("Airbags", true) or container:FindFirstChild("Airbag", true)
+if airbagContainer then
+	for _, desc in ipairs(airbagContainer:GetDescendants()) do
+		if desc:IsA("BasePart") and not wheelLookup[desc] and not spikePartLookup[desc] then
+			table.insert(airbagParts, desc)
+		end
+	end
+end
+
+if #airbagParts == 0 then
+	for _, part in ipairs(allParts) do
+		local lowerName = part.Name:lower()
+		local parentName = part.Parent and part.Parent.Name:lower() or ""
+		if (lowerName:find("airbag") or lowerName:find("skirt") or lowerName:find("flap") or parentName:find("airbag") or parentName:find("skirt")) and not wheelLookup[part] and not spikePartLookup[part] then
+			table.insert(airbagParts, part)
+		end
+	end
+end
+
+if #airbagParts == 0 then
+	for _, part in ipairs(allParts) do
+		if not wheelLookup[part] and not spikePartLookup[part] then
+			table.insert(airbagParts, part)
+		end
+	end
+end
+
+local originalCFrames = {}
+for _, part in ipairs(airbagParts) do
+	originalCFrames[part] = part.CFrame
+end
+
+local springSound = nil
+for _, desc in ipairs(container:GetDescendants()) do
+	if desc:IsA("Sound") and (desc.Name == "Spring" or tostring(desc.SoundId):find("102281391535378")) then
+		springSound = desc
+		break
+	end
+end
+
+if not springSound then
+	springSound = Instance.new("Sound")
+	springSound.Name = "Spring"
+	springSound.SoundId = SPRING_SOUND_ID
+	springSound.Volume = 1
+	springSound.Looped = false
+	springSound.Playing = false
+	springSound.Parent = container.PrimaryPart or container
+end
+
+local dropDistance = 0.5
+local spikeDropDistance = 3.5
+local currentOffset = 0
+local isLowered = false
+local isAnimating = false
+
+local spikeGroupControllers = {}
+local lightAttachmentSync = nil
+
+local function syncSpikeBaseCFrames()
+	for _, ctrl in ipairs(spikeGroupControllers) do
+		ctrl.SyncBase()
+	end
+end
+
+local function applyAirbagOffset(offset)
+	currentOffset = offset
+	local delta = Vector3.new(0, -offset, 0)
+	for _, part in ipairs(airbagParts) do
+		if part and part.Parent and originalCFrames[part] then
+			part.CFrame = originalCFrames[part] + delta
+		end
+	end
+	syncSpikeBaseCFrames()
+	if lightAttachmentSync then
+		lightAttachmentSync(delta)
+	end
+end
+
+local function toggleAirbags()
+	if isAnimating then return end
+	isAnimating = true
+
+	local lowering = not isLowered
+	local startOffset = currentOffset
+	local goalOffset = lowering and dropDistance or 0
+	local duration = 1.2
+
+	if springSound then
+		if springSound.TimeLength and springSound.TimeLength > 0.05 then
+			duration = springSound.TimeLength
+		end
+		springSound:Stop()
+		springSound.TimePosition = 0
+		if lowering then
+			pcall(function()
+				springSound:Play()
+			end)
+		end
+	end
+
+	local elapsed = 0
+	local conn
+	conn = RunService.Heartbeat:Connect(function(dt)
+		if not container or not container.Parent then
+			conn:Disconnect()
+			isAnimating = false
+			return
+		end
+
+		elapsed += dt
+		local alpha = math.clamp(elapsed / duration, 0, 1)
+		local eased = TweenService:GetValue(alpha, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut)
+		applyAirbagOffset(startOffset + (goalOffset - startOffset) * eased)
+
+		if alpha >= 1 then
+			conn:Disconnect()
+			isLowered = lowering
+			applyAirbagOffset(goalOffset)
+			isAnimating = false
+		end
+	end)
+end
+
+local airbagTool = Instance.new("Tool")
+airbagTool.Name = "Airbag Control"
+airbagTool.RequiresHandle = false
+airbagTool.CanBeDropped = false
+airbagTool.Activated:Connect(toggleAirbags)
+airbagTool.Parent = backpack
+
+local function collectPartsFromInstance(inst)
+	local list = {}
+	if not inst then return list end
+	if inst:IsA("BasePart") then
+		table.insert(list, inst)
+	end
+	for _, desc in ipairs(inst:GetDescendants()) do
+		if desc:IsA("BasePart") then
+			table.insert(list, desc)
+		end
+	end
+	return list
+end
+
+local function getSpikeShaftDownAxis(part)
+	local cf = part.CFrame
+	local sz = part.Size
+	local axes = {
+		{ localDir = Vector3.new(1, 0, 0), len = sz.X, worldY = cf.RightVector.Y },
+		{ localDir = Vector3.new(0, 1, 0), len = sz.Y, worldY = cf.UpVector.Y },
+		{ localDir = Vector3.new(0, 0, 1), len = sz.Z, worldY = -cf.LookVector.Y }
+	}
+	local longest = axes[1]
+	for _, a in ipairs(axes) do
+		if a.len > longest.len then
+			longest = a
+		end
+	end
+	if math.abs(longest.worldY) < 0.05 then
+		local best = axes[2]
+		for _, c in ipairs(axes) do
+			if math.abs(c.worldY) > math.abs(best.worldY) then
+				best = c
+			end
+		end
+		local sign = (best.worldY >= 0) and -1 or 1
+		return best.localDir * sign
+	end
+	local sign = (longest.worldY >= 0) and -1 or 1
+	return longest.localDir * sign
+end
+
+local groupConfigs = {
+	{ Name = "Front Spikes", TargetName = "Spike Front" },
+	{ Name = "Middle Spikes", TargetName = "Spike Middle" },
+	{ Name = "Rear Spikes", TargetName = "Spike Rear" }
+}
+
+for _, cfg in ipairs(groupConfigs) do
+	local groupParts = {}
+	local initialCFrames = {}
+	local downAxes = {}
+
+	local matchedInstances = spikeInstancesByName[cfg.TargetName] or {}
+	for _, inst in ipairs(matchedInstances) do
+		for _, part in ipairs(collectPartsFromInstance(inst)) do
+			part.Anchored = true
+			table.insert(groupParts, part)
+			initialCFrames[part] = part.CFrame
+			downAxes[part] = getSpikeShaftDownAxis(part)
+		end
+	end
+
+	local soundHost = groupParts[1] or container.PrimaryPart or container
+	local spikeSnd = Instance.new("Sound")
+	spikeSnd.Name = cfg.Name:gsub(" ", "") .. "Sound"
+	spikeSnd.SoundId = SPIKE_SOUND_ID
+	spikeSnd.Volume = 1
+	spikeSnd.PlaybackSpeed = 1
+	spikeSnd.Looped = false
+	spikeSnd.Playing = false
+	spikeSnd.Parent = soundHost
+
+	local spLowered = false
+	local spAnimating = false
+	local spOffset = 0
+
+	local function applySpikeOffset(offset)
+		spOffset = offset
+		local bagDelta = Vector3.new(0, -currentOffset, 0)
+		for _, part in ipairs(groupParts) do
+			if part and part.Parent and initialCFrames[part] then
+				part.CFrame = (initialCFrames[part] + bagDelta) * CFrame.new(downAxes[part] * offset)
+			end
+		end
+	end
+
+	table.insert(spikeGroupControllers, {
+		SyncBase = function()
+			applySpikeOffset(spOffset)
+		end
+	})
+
+	local function toggleSpikeGroup()
+		if spAnimating or #groupParts == 0 then return end
+		spAnimating = true
+
+		local lowering = not spLowered
+		local startOffset = spOffset
+		local goalOffset = lowering and spikeDropDistance or 0
+		local duration = 1.5
+
+		if spikeSnd then
+			spikeSnd:Stop()
+			if spikeSnd.TimeLength and spikeSnd.TimeLength > 0.05 then
+				duration = spikeSnd.TimeLength
+			end
+			spikeSnd.TimePosition = 0
+			pcall(function()
+				spikeSnd:Play()
+			end)
+		end
+
+		local elapsed = 0
+		local conn
+		conn = RunService.Heartbeat:Connect(function(dt)
+			if not container or not container.Parent then
+				conn:Disconnect()
+				spAnimating = false
+				return
+			end
+
+			elapsed += dt
+			local alpha = math.clamp(elapsed / duration, 0, 1)
+			local eased = TweenService:GetValue(alpha, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut)
+			applySpikeOffset(startOffset + (goalOffset - startOffset) * eased)
+
+			if alpha >= 1 then
+				conn:Disconnect()
+				spLowered = lowering
+				applySpikeOffset(goalOffset)
+				spAnimating = false
+			end
+		end)
+	end
+
+	local tool = Instance.new("Tool")
+	tool.Name = cfg.Name
+	tool.RequiresHandle = false
+	tool.CanBeDropped = false
+	tool.Activated:Connect(toggleSpikeGroup)
+	tool.Parent = backpack
+end
+
+local function isNeonBlack(part)
+	if not part or not part:IsA("BasePart") then return false end
+	if part.Material ~= Enum.Material.Neon then return false end
+	local c = part.Color
+	return (c.R <= 0.15 and c.G <= 0.15 and c.B <= 0.15) or part.BrickColor == BrickColor.new("Really black") or part.BrickColor == BrickColor.new("Black")
+end
+
+local function isNamedOrInside(part, nameSet)
+	local curr = part
+	while curr and curr ~= container do
+		if nameSet[curr.Name] then
+			return true
+		end
+		curr = curr.Parent
+	end
+	return false
+end
+
+local headlightNameSet = { ["Right Rear"] = true, ["Left Light"] = true }
+local frontHazard1NameSet = { ["Left Front Hazard Light"] = true, ["Right Front Hazard"] = true }
+local frontHazard2NameSet = { ["Right Front Hazard Light 2"] = true, ["Left Front Hazrad Light 2"] = true, ["Left Front Hazard Light 2"] = true }
+local backHazardNameSet = { ["Left Back Hazard Light"] = true, ["Right Back Hazard Light"] = true }
+
+local headlightParts = {}
+local frontHazard1Parts = {}
+local frontHazard2Parts = {}
+local backHazardParts = {}
+
+for _, part in ipairs(allParts) do
+	if isNamedOrInside(part, headlightNameSet) and isNeonBlack(part) then
+		table.insert(headlightParts, part)
+	end
+	if isNamedOrInside(part, frontHazard1NameSet) then
+		table.insert(frontHazard1Parts, part)
+	end
+	if isNamedOrInside(part, frontHazard2NameSet) then
+		table.insert(frontHazard2Parts, part)
+	end
+	if isNamedOrInside(part, backHazardNameSet) then
+		table.insert(backHazardParts, part)
+	end
+end
+
+local NEON_BLACK_COLOR = Color3.fromRGB(17, 17, 17)
+local NEON_WHITE_COLOR = Color3.fromRGB(255, 255, 255)
+local NEON_ORANGE_COLOR = Color3.fromRGB(255, 140, 0)
+local NEON_RED_COLOR = Color3.fromRGB(255, 25, 25)
+
+local vehiclePivot = container:GetPivot()
+local vehicleForward = vehiclePivot.LookVector
+if seatPart then
+	local sLook = Vector3.new(seatPart.CFrame.LookVector.X, 0, seatPart.CFrame.LookVector.Z)
+	if sLook.Magnitude > 0.01 then
+		vehicleForward = sLook.Unit
+	end
+end
+local vehicleRight = Vector3.new(-vehicleForward.Z, 0, vehicleForward.X).Unit
+local bboxCF, bboxSize = container:GetBoundingBox()
+local frontDist = (bboxSize.Z * 0.5) + 0.5
+local rearDist = (bboxSize.Z * 0.5) + 0.5
+local sideOffset = math.max(bboxSize.X * 0.35, 2.2)
+
+local lightHostPart = Instance.new("Part")
+lightHostPart.Name = "UTAV_InvisibleLightAnchor"
+lightHostPart.Size = Vector3.new(0.1, 0.1, 0.1)
+lightHostPart.Transparency = 1
+lightHostPart.Anchored = true
+lightHostPart.CanCollide = false
+lightHostPart.CanQuery = false
+lightHostPart.CanTouch = false
+lightHostPart.CastShadow = false
+lightHostPart.CFrame = CFrame.lookAt(bboxCF.Position, bboxCF.Position + vehicleForward, Vector3.new(0, 1, 0))
+lightHostPart.Parent = container
+
+local baseLightHostCFrame = lightHostPart.CFrame
+lightAttachmentSync = function(delta)
+	if lightHostPart and lightHostPart.Parent then
+		lightHostPart.CFrame = baseLightHostCFrame + delta
+	end
+end
+
+local frontWhiteLights = {}
+for idx, sideSign in ipairs({ -1, 1 }) do
+	local att = Instance.new("Attachment")
+	att.Name = "FrontWhiteLightAtt_" .. idx
+	att.Position = Vector3.new(sideSign * sideOffset, 0.2, -frontDist)
+	att.Parent = lightHostPart
+
+	local spot = Instance.new("SpotLight")
+	spot.Color = NEON_WHITE_COLOR
+	spot.Brightness = 5
+	spot.Range = 60
+	spot.Angle = 75
+	spot.Face = Enum.NormalId.Front
+	spot.Shadows = true
+	spot.Enabled = false
+	spot.Parent = att
+
+	local point = Instance.new("PointLight")
+	point.Color = NEON_WHITE_COLOR
+	point.Brightness = 2
+	point.Range = 14
+	point.Enabled = false
+	point.Parent = att
+
+	table.insert(frontWhiteLights, spot)
+	table.insert(frontWhiteLights, point)
+end
+
+local frontOrangeLights1 = {}
+local frontOrangeLights2 = {}
+for idx, sideSign in ipairs({ -1, 1 }) do
+	local att1 = Instance.new("Attachment")
+	att1.Name = "FrontOrangeLight1Att_" .. idx
+	att1.Position = Vector3.new(sideSign * (sideOffset + 0.4), 0.3, -frontDist + 0.2)
+	att1.Parent = lightHostPart
+
+	local pt1 = Instance.new("PointLight")
+	pt1.Color = NEON_ORANGE_COLOR
+	pt1.Brightness = 0
+	pt1.Range = 10
+	pt1.Enabled = false
+	pt1.Parent = att1
+	table.insert(frontOrangeLights1, pt1)
+
+	local att2 = Instance.new("Attachment")
+	att2.Name = "FrontOrangeLight2Att_" .. idx
+	att2.Position = Vector3.new(sideSign * (sideOffset - 0.4), 0.3, -frontDist + 0.2)
+	att2.Parent = lightHostPart
+
+	local pt2 = Instance.new("PointLight")
+	pt2.Color = NEON_ORANGE_COLOR
+	pt2.Brightness = 0
+	pt2.Range = 10
+	pt2.Enabled = false
+	pt2.Parent = att2
+	table.insert(frontOrangeLights2, pt2)
+end
+
+local rearRedLights = {}
+for idx, sideSign in ipairs({ -1, 1 }) do
+	local att = Instance.new("Attachment")
+	att.Name = "RearRedLightAtt_" .. idx
+	att.Position = Vector3.new(sideSign * sideOffset, 0.3, rearDist)
+	att.Parent = lightHostPart
+
+	local pt = Instance.new("PointLight")
+	pt.Color = NEON_RED_COLOR
+	pt.Brightness = 0
+	pt.Range = 12
+	pt.Enabled = false
+	pt.Parent = att
+	table.insert(rearRedLights, pt)
+end
+
+local lightStage = 0
+local lightAnimToken = 0
+
+local function resetAllLights()
+	lightAnimToken += 1
+
+	for _, p in ipairs(headlightParts) do
+		if p and p.Parent then
+			p.Material = Enum.Material.Neon
+			p.Color = NEON_BLACK_COLOR
+		end
+	end
+	for _, p in ipairs(frontHazard1Parts) do
+		if p and p.Parent then
+			p.Material = Enum.Material.Neon
+			p.Color = NEON_BLACK_COLOR
+		end
+	end
+	for _, p in ipairs(frontHazard2Parts) do
+		if p and p.Parent then
+			p.Material = Enum.Material.Neon
+			p.Color = NEON_BLACK_COLOR
+		end
+	end
+	for _, p in ipairs(backHazardParts) do
+		if p and p.Parent then
+			p.Material = Enum.Material.Neon
+			p.Color = NEON_BLACK_COLOR
+		end
+	end
+
+	for _, l in ipairs(frontWhiteLights) do l.Enabled = false end
+	for _, l in ipairs(frontOrangeLights1) do l.Enabled = false; l.Brightness = 0 end
+	for _, l in ipairs(frontOrangeLights2) do l.Enabled = false; l.Brightness = 0 end
+	for _, l in ipairs(rearRedLights) do l.Enabled = false; l.Brightness = 0 end
+end
+
+local function enableStage1Headlights()
+	for _, p in ipairs(headlightParts) do
+		if p and p.Parent then
+			p.Material = Enum.Material.Neon
+			p.Color = NEON_WHITE_COLOR
+		end
+	end
+	for _, l in ipairs(frontWhiteLights) do
+		l.Enabled = true
+	end
+end
+
+local function startStage2FrontStrobe(token)
+	for _, l in ipairs(frontOrangeLights1) do l.Enabled = true end
+	for _, l in ipairs(frontOrangeLights2) do l.Enabled = true end
+
+	task.spawn(function()
+		local cycleSpeed = 4.2
+		local t = 0
+		while lightStage == 2 and lightAnimToken == token and container and container.Parent do
+			local dt = RunService.Heartbeat:Wait()
+			t += dt * cycleSpeed
+
+			local alpha1 = 0.5 + 0.5 * math.sin(t * math.pi)
+			local alpha2 = 0.5 + 0.5 * math.sin((t + 1) * math.pi)
+
+			local col1 = NEON_BLACK_COLOR:Lerp(NEON_ORANGE_COLOR, alpha1)
+			local col2 = NEON_BLACK_COLOR:Lerp(NEON_ORANGE_COLOR, alpha2)
+
+			for _, p in ipairs(frontHazard1Parts) do
+				if p and p.Parent then
+					p.Material = Enum.Material.Neon
+					p.Color = col1
+				end
+			end
+			for _, p in ipairs(frontHazard2Parts) do
+				if p and p.Parent then
+					p.Material = Enum.Material.Neon
+					p.Color = col2
+				end
+			end
+
+			for _, l in ipairs(frontOrangeLights1) do
+				l.Brightness = alpha1 * 2.2
+			end
+			for _, l in ipairs(frontOrangeLights2) do
+				l.Brightness = alpha2 * 2.2
+			end
+		end
+	end)
+end
+
+local function startStage3RearRed(token)
+	for _, l in ipairs(rearRedLights) do
+		l.Enabled = true
+		l.Brightness = 0
+	end
+
+	task.spawn(function()
+		local elapsed = 0
+		local duration = 0.65
+		while elapsed < duration and lightStage == 3 and lightAnimToken == token and container and container.Parent do
+			local dt = RunService.Heartbeat:Wait()
+			elapsed += dt
+			local alpha = math.clamp(elapsed / duration, 0, 1)
+			local col = NEON_BLACK_COLOR:Lerp(NEON_RED_COLOR, alpha)
+
+			for _, p in ipairs(backHazardParts) do
+				if p and p.Parent then
+					p.Material = Enum.Material.Neon
+					p.Color = col
+				end
+			end
+			for _, l in ipairs(rearRedLights) do
+				l.Brightness = alpha * 2.5
+			end
+		end
+
+		if lightStage == 3 and lightAnimToken == token then
+			for _, p in ipairs(backHazardParts) do
+				if p and p.Parent then
+					p.Material = Enum.Material.Neon
+					p.Color = NEON_RED_COLOR
+				end
+			end
+			for _, l in ipairs(rearRedLights) do
+				l.Brightness = 2.5
+			end
+		end
+	end)
+end
+
+local lightTool = Instance.new("Tool")
+lightTool.Name = "Light Control"
+lightTool.RequiresHandle = false
+lightTool.CanBeDropped = false
+
+lightTool.Activated:Connect(function()
+	lightStage = (lightStage + 1) % 4
+	lightAnimToken += 1
+	local currentToken = lightAnimToken
+
+	if lightStage == 1 then
+		enableStage1Headlights()
+	elseif lightStage == 2 then
+		startStage2FrontStrobe(currentToken)
+	elseif lightStage == 3 then
+		for _, p in ipairs(frontHazard1Parts) do
+			if p and p.Parent then p.Color = NEON_BLACK_COLOR end
+		end
+		for _, p in ipairs(frontHazard2Parts) do
+			if p and p.Parent then p.Color = NEON_BLACK_COLOR end
+		end
+		for _, l in ipairs(frontOrangeLights1) do l.Enabled = false; l.Brightness = 0 end
+		for _, l in ipairs(frontOrangeLights2) do l.Enabled = false; l.Brightness = 0 end
+
+		startStage3RearRed(currentToken)
+	else
+		resetAllLights()
+	end
+end)
+
+lightTool.Parent = backpack
+
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "AirbagTunerGui"
+screenGui.ResetOnSpawn = false
+local okCore = pcall(function()
+	screenGui.Parent = CoreGui
+end)
+if not okCore then
+	screenGui.Parent = player:WaitForChild("PlayerGui")
+end
+
+local mainFrame = Instance.new("Frame")
+mainFrame.Name = "MainFrame"
+mainFrame.Size = UDim2.new(0, 240, 0, 175)
+mainFrame.Position = UDim2.new(0, 20, 0.5, -87)
+mainFrame.BackgroundColor3 = Color3.fromRGB(22, 24, 28)
+mainFrame.BorderSizePixel = 0
+mainFrame.Active = true
+mainFrame.Draggable = true
+mainFrame.Parent = screenGui
+
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(0, 8)
+corner.Parent = mainFrame
+
+local stroke = Instance.new("UIStroke")
+stroke.Color = Color3.fromRGB(60, 65, 75)
+stroke.Thickness = 1.5
+stroke.Parent = mainFrame
+
+local titleLabel = Instance.new("TextLabel")
+titleLabel.Size = UDim2.new(1, -16, 0, 32)
+titleLabel.Position = UDim2.new(0, 12, 0, 4)
+titleLabel.BackgroundTransparency = 1
+titleLabel.Text = "AIRBAG TUNER (" .. #airbagParts .. " parts)"
+titleLabel.TextColor3 = Color3.fromRGB(235, 240, 245)
+titleLabel.Font = Enum.Font.GothamBold
+titleLabel.TextSize = 13
+titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+titleLabel.Parent = mainFrame
+
+local lbl = Instance.new("TextLabel")
+lbl.Size = UDim2.new(0.55, 0, 0, 28)
+lbl.Position = UDim2.new(0, 12, 0, 44)
+lbl.BackgroundTransparency = 1
+lbl.Text = "Drop Depth:"
+lbl.TextColor3 = Color3.fromRGB(190, 195, 205)
+lbl.Font = Enum.Font.GothamSemibold
+lbl.TextSize = 12
+lbl.TextXAlignment = Enum.TextXAlignment.Left
+lbl.Parent = mainFrame
+
+local minusBtn = Instance.new("TextButton")
+minusBtn.Size = UDim2.new(0, 26, 0, 26)
+minusBtn.Position = UDim2.new(0, 120, 0, 45)
+minusBtn.BackgroundColor3 = Color3.fromRGB(40, 44, 52)
+minusBtn.Text = "-"
+minusBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+minusBtn.Font = Enum.Font.GothamBold
+minusBtn.TextSize = 14
+minusBtn.Parent = mainFrame
+Instance.new("UICorner", minusBtn).CornerRadius = UDim.new(0, 5)
+
+local valLabel = Instance.new("TextLabel")
+valLabel.Size = UDim2.new(0, 48, 0, 26)
+valLabel.Position = UDim2.new(0, 148, 0, 45)
+valLabel.BackgroundTransparency = 1
+valLabel.Text = string.format("%.1fst", dropDistance)
+valLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+valLabel.Font = Enum.Font.GothamBold
+valLabel.TextSize = 12
+valLabel.Parent = mainFrame
+
+local plusBtn = Instance.new("TextButton")
+plusBtn.Size = UDim2.new(0, 26, 0, 26)
+plusBtn.Position = UDim2.new(0, 198, 0, 45)
+plusBtn.BackgroundColor3 = Color3.fromRGB(40, 44, 52)
+plusBtn.Text = "+"
+plusBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+plusBtn.Font = Enum.Font.GothamBold
+plusBtn.TextSize = 14
+plusBtn.Parent = mainFrame
+Instance.new("UICorner", plusBtn).CornerRadius = UDim.new(0, 5)
+
+minusBtn.MouseButton1Click:Connect(function()
+	dropDistance = math.clamp(math.floor((dropDistance - 0.1) * 10 + 0.5) / 10, 0.1, 10.0)
+	valLabel.Text = string.format("%.1fst", dropDistance)
+	if isLowered and not isAnimating then
+		applyAirbagOffset(dropDistance)
+	end
+end)
+
+plusBtn.MouseButton1Click:Connect(function()
+	dropDistance = math.clamp(math.floor((dropDistance + 0.1) * 10 + 0.5) / 10, 0.1, 10.0)
+	valLabel.Text = string.format("%.1fst", dropDistance)
+	if isLowered and not isAnimating then
+		applyAirbagOffset(dropDistance)
+	end
+end)
+
+local toggleBtn = Instance.new("TextButton")
+toggleBtn.Size = UDim2.new(1, -24, 0, 34)
+toggleBtn.Position = UDim2.new(0, 12, 0, 86)
+toggleBtn.BackgroundColor3 = Color3.fromRGB(35, 115, 220)
+toggleBtn.Text = "LOWER AIRBAGS"
+toggleBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+toggleBtn.Font = Enum.Font.GothamBold
+toggleBtn.TextSize = 13
+toggleBtn.Parent = mainFrame
+Instance.new("UICorner", toggleBtn).CornerRadius = UDim.new(0, 6)
+
+toggleBtn.MouseButton1Click:Connect(function()
+	local targetState = not isLowered
+	toggleAirbags()
+	toggleBtn.Text = targetState and "RAISE AIRBAGS" or "LOWER AIRBAGS"
+	toggleBtn.BackgroundColor3 = targetState and Color3.fromRGB(210, 65, 65) or Color3.fromRGB(35, 115, 220)
+end)
+
+local rescanBtn = Instance.new("TextButton")
+rescanBtn.Size = UDim2.new(1, -24, 0, 28)
+rescanBtn.Position = UDim2.new(0, 12, 0, 128)
+rescanBtn.BackgroundColor3 = Color3.fromRGB(45, 50, 58)
+rescanBtn.Text = "SYNC TOGGLE STATE"
+rescanBtn.TextColor3 = Color3.fromRGB(200, 205, 215)
+rescanBtn.Font = Enum.Font.GothamSemibold
+rescanBtn.TextSize = 11
+rescanBtn.Parent = mainFrame
+Instance.new("UICorner", rescanBtn).CornerRadius = UDim.new(0, 6)
+
+rescanBtn.MouseButton1Click:Connect(function()
+	toggleBtn.Text = isLowered and "RAISE AIRBAGS" or "LOWER AIRBAGS"
+	toggleBtn.BackgroundColor3 = isLowered and Color3.fromRGB(210, 65, 65) or Color3.fromRGB(35, 115, 220)
+end)
