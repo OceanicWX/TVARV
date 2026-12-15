@@ -47,13 +47,13 @@ for _, obj in ipairs(objects) do
 		if desc:IsA("Sound") then
 			desc.Playing = false
 			desc.Looped = false
-			desc:Stop()
+			pcall(function() desc:Stop() end)
 		end
 	end
 	if obj:IsA("Sound") then
 		obj.Playing = false
 		obj.Looped = false
-		obj:Stop()
+		pcall(function() obj:Stop() end)
 	end
 	if obj:IsA("Folder") or obj:IsA("Model") then
 		for _, child in ipairs(obj:GetChildren()) do
@@ -298,12 +298,10 @@ local function toggleAirbags()
 		if springSound.TimeLength and springSound.TimeLength > 0.05 then
 			duration = springSound.TimeLength
 		end
-		springSound:Stop()
+		pcall(function() springSound:Stop() end)
 		springSound.TimePosition = 0
 		if lowering then
-			pcall(function()
-				springSound:Play()
-			end)
+			pcall(function() springSound:Play() end)
 		end
 	end
 
@@ -440,14 +438,12 @@ for _, cfg in ipairs(groupConfigs) do
 		local duration = 1.5
 
 		if spikeSnd then
-			spikeSnd:Stop()
+			pcall(function() spikeSnd:Stop() end)
 			if spikeSnd.TimeLength and spikeSnd.TimeLength > 0.05 then
 				duration = spikeSnd.TimeLength
 			end
 			spikeSnd.TimePosition = 0
-			pcall(function()
-				spikeSnd:Play()
-			end)
+			pcall(function() spikeSnd:Play() end)
 		end
 
 		local elapsed = 0
@@ -485,10 +481,10 @@ local function isNeonBlack(part)
 	if not part or not part:IsA("BasePart") then return false end
 	if part.Material ~= Enum.Material.Neon then return false end
 	local c = part.Color
-	return (c.R <= 0.15 and c.G <= 0.15 and c.B <= 0.15) or part.BrickColor == BrickColor.new("Really black") or part.BrickColor == BrickColor.new("Black")
+	return (c.R <= 0.25 and c.G <= 0.25 and c.B <= 0.25) or part.BrickColor == BrickColor.new("Really black") or part.BrickColor == BrickColor.new("Black")
 end
 
-local function isNamedOrInside(part, nameSet)
+local function matchesName(part, nameSet)
 	local curr = part
 	while curr and curr ~= container do
 		if nameSet[curr.Name] then
@@ -510,16 +506,16 @@ local frontHazard2Parts = {}
 local backHazardParts = {}
 
 for _, part in ipairs(allParts) do
-	if isNamedOrInside(part, headlightNameSet) and isNeonBlack(part) then
+	if matchesName(part, headlightNameSet) and isNeonBlack(part) then
 		table.insert(headlightParts, part)
 	end
-	if isNamedOrInside(part, frontHazard1NameSet) then
+	if matchesName(part, frontHazard1NameSet) then
 		table.insert(frontHazard1Parts, part)
 	end
-	if isNamedOrInside(part, frontHazard2NameSet) then
+	if matchesName(part, frontHazard2NameSet) then
 		table.insert(frontHazard2Parts, part)
 	end
-	if isNamedOrInside(part, backHazardNameSet) then
+	if matchesName(part, backHazardNameSet) then
 		table.insert(backHazardParts, part)
 	end
 end
@@ -537,7 +533,7 @@ if seatPart then
 		vehicleForward = sLook.Unit
 	end
 end
-local vehicleRight = Vector3.new(-vehicleForward.Z, 0, vehicleForward.X).Unit
+
 local bboxCF, bboxSize = container:GetBoundingBox()
 local frontDist = (bboxSize.Z * 0.5) + 0.5
 local rearDist = (bboxSize.Z * 0.5) + 0.5
